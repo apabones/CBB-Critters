@@ -251,6 +251,7 @@ def team_table(G, meta):
     if "fin_chance" in G:
         f = G.groupby("team")[["fin_chance", "fin_conv"]].sum()
         T["fin_chances"], T["fin_rate"] = f.fin_chance, f.fin_conv / f.fin_chance.replace(0, float("nan"))
+        T["fin_h2"] = G.groupby("team").fin_h2.mean()
     # the scale is set by teams with enough games (3+ early, 5+ once 200 teams get there); 2-game teams are placed on it
     POOL["min"] = SCORED if (T.games >= SCORED).sum() >= 200 else 3
     pool = T[T.games >= POOL["min"]]
@@ -344,9 +345,11 @@ def pbp_features(d1):
         first = mg[tt >= 1200]
         half = float(first[-1]) if len(first) and (tt <= 1200).any() else float("nan")   # score at the end of the first half
         for t, o, sg in ((h, a, 1), (a, h, -1)):
-            chance = bool(((tt <= 1200) & (sg * mg >= 15)).any())
+            # finisher: led by 5+ at halftime; converted if they also won the second half; h2 = second-half margin
+            chance = bool(half == half and sg * half >= 5)
+            h2 = sg * (fin - half) if chance else float("nan")
             rows.append({"g": gid, "team": t, "Runs 12+": st[t]["r12"], "Run pressure allowed": st[o]["rp"],
-                         "Rim share": st[t]["rim"] / max(1, st[t]["fga"]), "fin_chance": int(chance), "fin_conv": int(chance and sg * fin > 20), "half": sg * half})
+                         "Rim share": st[t]["rim"] / max(1, st[t]["fga"]), "fin_chance": int(chance), "fin_conv": int(chance and h2 > 0), "fin_h2": h2, "half": sg * half})
     return pd.DataFrame(rows)
 
 
@@ -1144,7 +1147,7 @@ def main():
                               games=int(r.games), record=f"{int(r.wins)}-{int(r.games - r.wins)}", margin=f(r.margin),
                               stage=r.stage, big_win=bool(r.big_win), ato=f(r.ato_raw, 2), efg_z=f(r["eFG z"], 2), orbtv=f(r["ORBTV per 100"]),
                               last5=r.get("last5"), last5_wins=None if pd.isna(r.get("last5_wins")) else int(r["last5_wins"]),
-                              efg_move=f(r.get("eFG move"), 2), fin=f(r.get("fin_rate"), 2), fin_n=None if pd.isna(r.get("fin_chances", float("nan"))) else int(r["fin_chances"]),
+                              efg_move=f(r.get("eFG move"), 2), fin=f(r.get("fin_rate"), 2), fin_h2=f(r.get("fin_h2"), 1), fin_n=None if pd.isna(r.get("fin_chances", float("nan"))) else int(r["fin_chances"]),
                               pillars={p: f(r[p], 2) for p in PILLARS}, moves={p: f(r[p + " move"], 2) for p in PILLARS},
                               steady={p: f(r.get(p + " steady"), 2) for p in PILLARS},
                               own3=f(r.get("own3"), 3), own3a=None if pd.isna(r.get("own3a")) else int(r["own3a"]),
@@ -1156,7 +1159,7 @@ def main():
             if tid not in teams:
                 teams[tid] = dict(name=info["name"], short=info["short"], color=hexcolor(info["color"]), conf=info["conf"], games=0, record="0-0",
                                   margin=None, stage="too early", big_win=False, ato=None, efg_z=None, orbtv=None, last5=None, last5_wins=None,
-                                  efg_move=None, fin=None, fin_n=None, pillars={p: None for p in PILLARS}, moves={p: None for p in PILLARS},
+                                  efg_move=None, fin=None, fin_h2=None, fin_n=None, pillars={p: None for p in PILLARS}, moves={p: None for p in PILLARS},
                                   species="Blob", critter=None)
     out_games = []
     for g in slate:

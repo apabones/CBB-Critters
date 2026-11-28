@@ -444,7 +444,7 @@ function injList(t){
 function teamCard(id, flip, withNext){
   const t = TM[id]; if(!t) return `<div class="empty">No data for this team yet.</div>`;
   const c = t.critter, svg = c ? sized(creature({n: t.name, col: t.color, ...c}, flip), c) : blobSvg(t.color), a = t.apex;
-  const fin = t.fin_n ? `${Math.round(t.fin * 100)}% of ${t.fin_n}` : "–";
+  const fin = t.fin_n ? `${Math.round(t.fin * 100)}% of ${t.fin_n}${t.fin_h2 != null ? ` (${t.fin_h2 > 0 ? "+" : ""}${t.fin_h2})` : ""}` : "–";
   const hu = c && c.hunt, nb = NOBET[id];
   return `<div class="tc-head"><div class="big">${svg}${XO(id)}</div><div><div class="tc-name">${t.name}</div>
       <div class="lc">${a && a.rank ? `<span class="rk">#${a.rank} of ${a.of}</span> · ` : ""}${c ? c.sp : "Blob"} · ${t.record}${a ? ` · ${a.core}/6 apex` : ""}</div>${c && c.size ? `<div class="lc">Size ${c.size} of 5${c.size_why ? `: ${c.size_why}` : ""}</div>` : ""}
@@ -704,6 +704,7 @@ const SIDE_FIELDS = [
   ["orb", "ORBTV (extra possessions)", [["Any"], ["Above average", t => t.porb >= 0.5], ["Below average", t => t.porb < 0.5], ["Top 30%", t => t.porb >= 0.7], ["Bottom 30%", t => t.porb <= 0.3], ["Positive", t => t.orbtv > 0], ["Negative", t => t.orbtv < 0]], t => t.porb == null ? null : t],
   ["p3", "3P%", [["Any"], ["Top 30%", t => t.p3 >= 0.7], ["Above average", t => t.p3 >= 0.5], ["Below average", t => t.p3 < 0.5], ["Not top 30%", t => t.p3 < 0.7]], t => t.p3 == null ? null : t],
   ["p3a", "Threes tried per game", [["Any"], ["Above average (top third)", t => t.p3a >= 2 / 3], ["Average (middle third)", t => t.p3a >= 1 / 3 && t.p3a < 2 / 3], ["Below average (bottom third)", t => t.p3a < 1 / 3]], t => t.p3a == null ? null : t],
+  ["fin", "Finisher (5+ halftime leads: won the 2nd half)", [["Any"], ["Has led by 5+ at half", t => t.fin_n >= 1], ["Won 2nd half 75%+ (3+ leads)", t => t.fin_n >= 3 && t.fin >= 0.75], ["Won 2nd half 50%+ (3+ leads)", t => t.fin_n >= 3 && t.fin >= 0.5], ["Won 2nd half under 50% (3+ leads)", t => t.fin_n >= 3 && t.fin < 0.5], ["Avg 2nd half +5 or better (3+ leads)", t => t.fin_n >= 3 && t.fin_h2 >= 5], ["Avg 2nd half +0 or better (3+ leads)", t => t.fin_n >= 3 && t.fin_h2 >= 0], ["Avg 2nd half negative (3+ leads)", t => t.fin_n >= 3 && t.fin_h2 < 0], ["No 5-pt halftime lead yet", t => !t.fin_n]], t => t],
   ["inj", "New injury", [["Any"], ["Yes (top-2 scorer out)", v => v], ["No", v => !v]], (t, id) => keyOut(id).length > 0],
   ...TRAITS.map(([k, l]) => ["t_" + k, l, TRAIT_OPTS, t => t.apex && t.apex.traits[k]]),
 ];
