@@ -70,7 +70,7 @@ REQUIRED = ["game_id", "game_date", "team_id", "opponent_team_id", "team_display
             "total_turnovers", "steals", "blocks", "assists", "points_in_paint", "turnover_points", "fast_break_points"]
 
 
-METHOD = "2026-11-21"     # bump when the rating method changes, so Movers doesn't report the change as teams moving
+METHOD = "2026-12-23"     # bump when the rating method changes, so Movers doesn't report the change as teams moving
 SHRINK_K = 3              # an opponent with k other games gets half weight in the schedule adjustment
 ZERO_FLAGS = []           # box score values that look wrong, for a manual check
 POOL = {"min": 3, "n": 0}
@@ -359,6 +359,7 @@ TIERS = {**{c: "Power" for c in (2, 7, 8, 23, 4)}, **{c: "Upper mid" for c in (6
 APEX = [0.697, 0.678, 0.64, 0.629, 0.624, 0.669]   # finisher fingerprint from the 2024-25 and 2025-26 backtests
 
 
+NATIONAL_POOLS = True   # tier pools made a CAA predator look stronger than a Big 12 team (Towson vs UCF)
 TIER_MIN = 30   # a conference tier needs this many rated teams before it becomes the comparison pool
 TIER_FLOOR = 10  # a locked tier falls back to the national pool only if it ever has fewer than this
 
@@ -367,6 +368,8 @@ def tier_pools(T, pool_state):
     """Comparison pool for each tier. A tier switches from national to its own pool the first day it has TIER_MIN
     rated teams, and then stays switched (the lock is saved), so percentiles never flip back and forth."""
     pool = T[T.games >= POOL["min"]]
+    if NATIONAL_POOLS:                              # Dec 2026: every team is rated against all of D1
+        return {tier: (pool, "national") for tier in sorted(set(T.tier))}
     locked = pool_state.setdefault("tiers_locked", {})
     out = {}
     for tier in sorted(set(T.tier)):
@@ -469,6 +472,62 @@ def sizes(T, G):
     return out
 
 
+
+# ---------------------------------------------------------------- battles (Dec 2026 critter rules)
+BATTLES = [("b_to", "turnovers"), ("b_pot", "points off turnovers"), ("b_reb", "rebounds"), ("b_h2", "second half")]
+DOMINATE = 0.40     # predator: sweeps 3+ of the 4 battles in at least 40% of weighted games (and a winning record)
+
+
+def battles(T, G):
+    """The four battles, game by game: forced more turnovers than it committed, more points off turnovers, more
+    rebounds, outscored the opponent after halftime. A game is dominated when the team wins 3 of 4 (or all of the
+    ones the box score has) and lost when it wins 1 or none. Good opponents count more: top half 1.5x, bottom
+    quarter half. The battles score weights each game by opponent strength squared and adds a little for schedule."""
+    t = RAW.get("t")
+    if t is None or G.empty:
+        return {}
+    box = t[["game_id", "team_id", "total_turnovers", "turnover_points", "offensive_rebounds", "defensive_rebounds"]].copy()
+    for c in box.columns[2:]:
+        box[c] = pd.to_numeric(box[c], errors="coerce")
+    box["reb"] = box.offensive_rebounds + box.defensive_rebounds
+    box = box.astype({"game_id": str, "team_id": str}).drop_duplicates(["game_id", "team_id"])
+    opp = box.rename(columns={c: "o_" + c for c in box.columns if c != "game_id"})
+    b = box.merge(opp, on="game_id")
+    b = b[b.team_id != b.o_team_id]
+    gk = G[["g", "team", "margin", "half"]].copy()
+    gk["opp_pct"] = opp_strength(T, G).values
+    gk["g"], gk["team"] = gk.g.astype(str), gk.team.astype(str)
+    b = b.merge(gk, left_on=["game_id", "team_id"], right_on=["g", "team"], how="inner")
+    def fight(a, o):
+        return np.where(a.isna() | o.isna(), np.nan, (a > o).astype(float))
+    b["b_to"] = fight(b.o_total_turnovers, b.total_turnovers)
+    b["b_pot"] = fight(b.turnover_points, b.o_turnover_points)
+    b["b_reb"] = fight(b.reb, b.o_reb)
+    b["b_h2"] = np.where(b.half.isna() | b.margin.isna(), np.nan, ((b.margin - b.half) > 0).astype(float))
+    cols = [c for c, _ in BATTLES]
+    b["avail"] = b[cols].notna().sum(axis=1)
+    b = b[b.avail >= 3]
+    b["won"] = b[cols].sum(axis=1, skipna=True)
+    b["dom"] = b.won >= np.ceil(b.avail * 0.75)
+    b["lost"] = b.won <= np.floor(b.avail * 0.25)
+    b["w"] = np.where(b.opp_pct < 0.25, 0.5, np.where(b.opp_pct >= 0.5, 1.5, 1.0))
+    b["w2"] = np.clip(b.opp_pct, 0.1, 1.0) ** 2
+    b["share"] = b.won / b.avail * 4
+    out = {}
+    for tid, d in b.groupby("team_id"):
+        out[tid] = dict(dom=round(float((d.w * d.dom).sum() / d.w.sum()), 3), lost=round(float((d.w * d.lost).sum() / d.w.sum()), 3),
+                        n=int(len(d)), avg=round(float(d.share.mean()), 2),
+                        won={k: int(d[c].sum()) for c, k in BATTLES}, of={k: int(d[c].notna().sum()) for c, k in BATTLES},
+                        score=float((d.w2 * d.share).sum() / d.w2.sum() + (d.opp_pct.mean() - 0.5)))
+    rated = [k for k in out if k in T.index and T.loc[k].games >= CRITTER_MIN]
+    order = sorted(rated, key=lambda k: -out[k]["score"])
+    for i, k in enumerate(order):
+        out[k]["rank"], out[k]["of_teams"] = i + 1, len(order)
+    for k in out:
+        out[k]["score"] = round(out[k]["score"], 3)
+    return out
+
+
 APEX_MAP = {"fang": "runs", "paint": "paint", "rim": "rim", "reb": "glass", "hkm": "disrupt", "dreb": "dreb"}
 
 
@@ -483,7 +542,7 @@ def critters(T, G, pool_state, apx=None):
               "hkm": "Disruption", "fb": "FB diff", "orbtv": "ORBTV per 100", "dreb": "DRB%",
               "ato": "A/TO", "efg": "eFG", "press": "Forced TO rate", "stl": "Steal rate", "net": "Net per 100"}
     apex_keys = list(APEX_MAP)
-    SZ, HU = sizes(T, G), hunting(T)
+    SZ, HU, BT = sizes(T, G), hunting(T), battles(T, G)
     out = {}
     for tier, grp in S.groupby("tier"):
         base, kind = pools[tier]
@@ -503,25 +562,28 @@ def critters(T, G, pool_state, apx=None):
             avg = float(apex_avg.get(tid, 0.5))
             r = T.loc[tid]
             hu = HU.get(tid, {"weak_n": 0, "hunted": 0, "net": 0, "downs": [], "big_any": bool(r.big_win)})
-            eligible = r.wins * 2 >= r.games and hu["big_any"]          # guardrail: winning record and a 15-point win vs anyone
             sz = SZ.get(tid, {"hunt": (1, None), "stand": (1, None)})
-            if core >= 4 and eligible and hu["net"] < 2:
+            bt = BT.get(tid) or {"dom": 0.0, "lost": 0.0}
+            held = None                          # why a team isn't a predator (or is a smaller one), for the card
+            if bt["dom"] >= DOMINATE and r.wins * 2 > r.games:
                 role, (size, why) = "predator", sz["hunt"]
+                if hu["net"] >= 2 and size > 2:   # playing down caps the size instead of blocking the label
+                    size, held = 2, "capped at Bobcat: played down twice vs weak teams"
                 sp = PRED_NAMES[size - 1]
-            elif core <= 1 and avg <= prey_line:
+            elif bt["lost"] >= DOMINATE and r.wins * 2 < r.games:
                 role, (size, why) = "prey", sz["stand"]
                 sp = PREY_NAMES[size - 1]
             else:
                 role, (size, why) = "blob", sz["stand"]
                 sp = "Blob"
-            held = None                          # why a team with the traits isn't a predator, for the card
-            if role != "predator" and core >= 4:
-                held = "played down twice vs weak teams" if hu["net"] >= 2 else "needs a winning record" if r.wins * 2 < r.games else "needs a 15-point win"
-            elif role != "predator" and core_raw >= 4:
-                held = f"only {core} of its apex traits show up in half its games"
+                if bt["dom"] >= DOMINATE:
+                    held = "wins the battles but needs a winning record"
+                elif bt["lost"] >= DOMINATE:
+                    held = "loses the battles but has a .500+ record"
             out[tid] = dict(sp=sp, role=role, size=int(size), early=bool(r.games < SCORED), size_why=why, held=held,
                             hunt=hu, tier=tier, pool=kind, pool_n=int(len(base)), core=int(core), core_raw=int(core_raw),
-                            prey=round(1 - avg, 3), apex_avg=round(avg, 3), **v)
+                            prey=round(1 - avg, 3), apex_avg=round(avg, 3), dom=bt.get("dom"), lost=bt.get("lost"),
+                            brank=bt.get("rank"), bof=bt.get("of_teams"), bwon=bt.get("won"), bplayed=bt.get("of"), b_n=bt.get("n"), **v)
     return out
 
 
@@ -1137,10 +1199,12 @@ def main():
         except Exception as e:
             status["critters"] = f"failed: {e}"
         json.dump(pool_state, open(pool_state_path, "w"))
-        status["pools"] = f"rated against teams with {POOL['min']}+ games ({POOL['n']} teams); tiers on their own pool: {', '.join(sorted(pool_state.get('tiers_locked', {}))) or 'none yet'}"
+        status["pools"] = f"rated against teams with {POOL['min']}+ games ({POOL['n']} teams)" + ("; one national pool for every tier" if NATIONAL_POOLS else f"; tiers on their own pool: {', '.join(sorted(pool_state.get('tiers_locked', {}))) or 'none yet'}")
         if ZERO_FLAGS:
             status["box zeros"] = f"{sum(z['blanked'] for z in ZERO_FLAGS)} stat(s) blanked as implausible, {sum(not z['blanked'] for z in ZERO_FLAGS)} kept but worth a look"
         f = lambda x, d=1: None if x is None or pd.isna(x) else round(float(x), d)
+        rated = T[T.games >= CRITTER_MIN]
+        srank = rated["Net per 100"].rank(ascending=False, method="first")
         for tid, r in T.iterrows():
             c = crit.get(tid, {})
             teams[tid] = dict(name=r["name"], short=r["short"], color=hexcolor(r["color"]), conf=None if pd.isna(r.get("conf")) else int(r["conf"]),
@@ -1154,7 +1218,8 @@ def main():
                               opp3=f(r.get("opp3"), 3), opp3a=None if pd.isna(r.get("opp3a")) else int(r["opp3a"]),
                               exp3=f(r.get("exp3"), 3), opp_exp3=f(r.get("opp_exp3"), 3),
                               p3=f(r.get("p3"), 3), p3a=f(r.get("p3a"), 3), porb=f(r.get("porb"), 3), threes_pg=f(r.get("3pg"), 1),
-                              species=c.get("sp", "Blob"), critter=c or None, apex=apx.get(tid))
+                              species=c.get("sp", "Blob"), critter=c or None, apex=apx.get(tid),
+                              srank=None if tid not in srank.index else int(srank[tid]), sof=int(len(srank)))
         for tid, info in D1_INFO.items():
             if tid not in teams:
                 teams[tid] = dict(name=info["name"], short=info["short"], color=hexcolor(info["color"]), conf=info["conf"], games=0, record="0-0",
