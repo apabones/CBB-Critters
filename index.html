@@ -386,7 +386,7 @@ function icon(id, flip){
   if(!t) return `<div class="ic">${blobSvg("#9a9387")}</div>`;
   const c = t.critter;
   const svg = c ? sized(creature({n: t.name, col: t.color, ...c}, flip), c) : blobSvg(t.color);
-  return `<div title="${NOBET[id] ? "No bet" + (NOBET[id].note ? ": " + NOBET[id].note : "") : sizeTip(c)}"${c && c.early ? ` class="early"` : ""}><div class="ic">${svg}${XO(id)}</div><div class="sp">${c ? c.sp : "Blob"}${c && c.early ? " ·early" : ""}</div></div>`;
+  return `<div title="${NOBET[id] ? "No bet" + (NOBET[id].note ? ": " + NOBET[id].note : "") : sizeTip(c)}"${c && c.early ? ` class="early"` : ""}><div class="ic">${svg}${XO(id)}</div><div class="sp" title="${c ? c.sp : "Blob"}">${c && c.brank ? "Battles " + c.brank : c ? c.sp : "Blob"}${c && c.early ? " ·early" : ""}</div></div>`;
 }
 /* ---------- apex traits: dots, rose chart, team cards ---------- */
 const TRAITS = [["runs", "Runs 12+", "#dc2626"], ["paint", "Paint edge", "#ea580c"], ["rim", "Rim attacks", "#ca8a04"],
@@ -404,7 +404,7 @@ function critterBlock(id, flip){
   if(!t) return `<div class="cb"><div class="ic">${blobSvg("#9a9387")}</div></div>`;
   const c = t.critter, svg = c ? sized(creature({n: t.name, col: t.color, ...c}, flip), c) : blobSvg(t.color);
   const rk = t.srank ? `<span class="rk">#${t.srank}</span> ` : "";
-  return `<div class="cb${c && c.early ? " early" : ""}" title="${NOBET[id] ? "No bet" + (NOBET[id].note ? ": " + NOBET[id].note : "") : sizeTip(c)}"><div class="ic">${svg}${XO(id)}</div><div class="sp">${c ? c.sp : "Blob"}${c && c.early ? " ·early" : ""}</div>${dots(t)}<div class="mini">${rk}A/TO ${atoTxt(t.ato)}</div></div>`;
+  return `<div class="cb${c && c.early ? " early" : ""}" title="${NOBET[id] ? "No bet" + (NOBET[id].note ? ": " + NOBET[id].note : "") : sizeTip(c)}"><div class="ic">${svg}${XO(id)}</div><div class="sp" title="${c ? c.sp : "Blob"}">${c && c.brank ? "Battles " + c.brank : c ? c.sp : "Blob"}${c && c.early ? " ·early" : ""}</div>${dots(t)}<div class="mini">${rk}A/TO ${atoTxt(t.ato)}</div></div>`;
 }
 function rose(t, big){
   const a = t && t.apex, R = 100, r0 = 14, W = big ? 172 : 104;
@@ -580,7 +580,6 @@ function bars(g){
     return `<span class="gap" style="color:${col};font-weight:${Math.abs(d) >= 0.5 ? 700 : 400}">${d >= 0 ? "+" : "−"}${Math.abs(d).toFixed(1)}</span>`; };
   return `<div class="pill"><span></span><span style="color:var(--fav)">${F.short}</span><span style="color:var(--dog)">${D.short}</span><span class="gap">gap</span></div>` +
     PIL.map(p => `<div class="pill"><span>${p}${streaky(F, p) || streaky(D, p) ? " ~" : ""}</span><span class="${streaky(F, p) ? "streaky" : ""}">${b(F.pillars[p], "var(--fav)")}</span><span class="${streaky(D, p) ? "streaky" : ""}">${b(D.pillars[p], "var(--dog)")}</span>${gap(p)}</div>`).join("") +
-    `<div class="lc">Gap = favorite minus underdog. Blue counts toward the favorite's tier, orange is a real underdog edge, gray doesn't count. A faded bar (~) is streaky: above average in under half the team's games, so it can't count toward the tier.</div>` +
     `<div class="lc">Records ${F.record} vs ${D.record} · ORBTV/100 ${F.orbtv} vs ${D.orbtv} · A/TO ${F.ato} vs ${D.ato}</div>`;
 }
 /* ---------- pick log (Google Sheet) ---------- */
