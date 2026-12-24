@@ -70,7 +70,7 @@ REQUIRED = ["game_id", "game_date", "team_id", "opponent_team_id", "team_display
             "total_turnovers", "steals", "blocks", "assists", "points_in_paint", "turnover_points", "fast_break_points"]
 
 
-METHOD = "2026-12-23"     # bump when the rating method changes, so Movers doesn't report the change as teams moving
+METHOD = "2026-12-24"     # bump when the rating method changes, so Movers doesn't report the change as teams moving
 SHRINK_K = 3              # an opponent with k other games gets half weight in the schedule adjustment
 ZERO_FLAGS = []           # box score values that look wrong, for a manual check
 POOL = {"min": 3, "n": 0}
@@ -135,6 +135,8 @@ def team_games(t, d1=None):
                       "ha": np.where(M.g.isin(NEUTRAL), "neutral", M.ha)})
     # totals kept per game so ratio stats can be built from season sums instead of averaging tiny-denominator games
     G["_ast"], G["_to"], G["_otp"], G["_tp"], G["_oto"] = M.assists, M.total_turnovers, M.o_turnover_points, M.turnover_points, M.o_total_turnovers
+    G["_2m"] = M.field_goals_made - M.three_point_field_goals_made
+    G["_2a"] = M.field_goals_attempted - M.three_point_field_goals_attempted
     G["_3m"], G["_3a"], G["_o3m"], G["_o3a"] = M.three_point_field_goals_made, M.three_point_field_goals_attempted, M.o_three_point_field_goals_made, M.o_three_point_field_goals_attempted
     # Ball Security (offense): turnover rate, A/TO, damage (points allowed per own turnover)
     G["TO rate"] = M.total_turnovers / M.poss
@@ -147,8 +149,10 @@ def team_games(t, d1=None):
     # Glass
     G["ORB%"] = M.offensive_rebounds / c1(M.offensive_rebounds + M.o_defensive_rebounds)
     G["DRB%"] = M.defensive_rebounds / c1(M.defensive_rebounds + M.o_offensive_rebounds)
-    # Inside Attack
-    G["Paint pts share"] = M.points_in_paint / c1(M.pts)
+    # Inside Attack: attacks the basket (2-point attempt rate, free-throw rate) and makes it pay (2-point FG%, counted double)
+    G["Paint pts share"] = M.points_in_paint / c1(M.pts)          # kept for reference, no longer scored
+    G["2PA rate"] = G._2a / c1(M.field_goals_attempted)
+    G["2P%"] = G._2m / c1(G._2a)
     G["FT rate"] = M.free_throws_attempted / c1(M.field_goals_attempted)
     # shown on the card, not scored
     G["eFG"] = (M.field_goals_made + 0.5 * M.three_point_field_goals_made) / c1(M.field_goals_attempted)
@@ -170,11 +174,11 @@ PILLARS = {
     "Ball Security": {"TO rate": -1, "A/TO": 1, "Damage per TO": -1},
     "Pressure": {"Forced TO rate": 1, "Steal rate": 1, "Conversion per TO": 1},
     "Glass": {"ORB%": 1, "DRB%": 1},
-    "Inside Attack": {"Paint pts share": 1, "FT rate": 1},
+    "Inside Attack": {"2PA rate": 1, "FT rate": 1, "2P%": 2},
 }
 EXTRA = ["eFG", "ORBTV per 100", "A/TO"]
 CRIT = ["Paint diff", "Reb diff", "Disruption", "FB diff", "Net per 100", "Runs 12+", "Run pressure allowed", "Rim share"]
-RATIO = {"A/TO": ("_ast", "_to"), "Damage per TO": ("_otp", "_to"), "Conversion per TO": ("_tp", "_oto")}
+RATIO = {"2P%": ("_2m", "_2a"), "A/TO": ("_ast", "_to"), "Damage per TO": ("_otp", "_to"), "Conversion per TO": ("_tp", "_oto")}
 ADJ = {}    # per-game opponent-adjusted values, shared with the apex step
 RAW = {}    # this season's raw box scores (every opponent, non-D1 included) for the play-down check
 
@@ -233,6 +237,15 @@ def pct_vs(base, s):
     return pd.Series(np.where(s.isna(), np.nan, (lo + hi + 1) / (2 * len(b))), index=s.index).clip(upper=1)
 
 
+def pillar_raw(Z, p, cs, gate=None):
+    """Weighted pillar score. Inside Attack: 2P% counts double only for teams that take at least a median share of
+    twos (gate = that team's season 2PA-rate z >= 0); efficiency without volume isn't an attack-the-basket team."""
+    if p == "Inside Attack" and gate is not None and "2P%" in cs:
+        w = np.where(gate.reindex(Z.index).fillna(0).values >= 0, cs["2P%"], 1)
+        return sum(Z[c] * (w if c == "2P%" else wt) for c, wt in cs.items()) / len(cs)
+    return sum(Z[c] * w for c, w in cs.items()) / len(cs)
+
+
 def team_table(G, meta):
     comps = [c for p in PILLARS.values() for c in p] + ["eFG", "ORBTV per 100"]
     cols = comps + [c for c in CRIT if c in G]
@@ -267,9 +280,10 @@ def team_table(G, meta):
     rec5 = Gs.groupby("team").tail(5).groupby("team").win.agg(["sum", "size"])
     T["last5"] = rec5["sum"].astype(int).astype(str) + "-" + (rec5["size"] - rec5["sum"]).astype(int).astype(str)
     T["last5_wins"] = rec5["sum"]
+    gate = Z["2PA rate"] if "2PA rate" in Z else None
     for p, cs in PILLARS.items():
-        raw = sum(Z[c] * w for c, w in cs.items()) / len(cs)
-        raw5 = sum(Z5[c] * w for c, w in cs.items()) / len(cs)
+        raw = pillar_raw(Z, p, cs, gate)
+        raw5 = pillar_raw(Z5, p, cs, gate)
         rp = raw[raw.index.isin(pool.index)]
         m_, ssd = rp.mean(), rp.std()
         T[p] = ((raw - m_) / ssd).round(2) if ssd and ssd > 0 else float("nan")
@@ -278,10 +292,12 @@ def team_table(G, meta):
     off_g = off[comps]
     Zg = ((G[comps] - off_g) - mu) / sd
     Zg = Zg[G.team.isin(rated.index).values]
+    gteam = G.team[Zg.index]
+    ggate = None if gate is None else pd.Series(gteam.map(gate).values, index=Zg.index)
     for p, cs in PILLARS.items():
-        rp = (sum(Z[c] * w for c, w in cs.items()) / len(cs))
+        rp = pillar_raw(Z, p, cs, gate)
         line = rp[rp.index.isin(pool.index)].mean()
-        g_raw = sum(Zg[c] * w for c, w in cs.items()) / len(cs)
+        g_raw = pillar_raw(Zg, p, cs, ggate)
         ok = g_raw.notna()
         T[p + " steady"] = (g_raw[ok] > line).groupby(G.team[Zg.index][ok]).mean().round(2)
     # three-point luck: what a team shoots and what its opponents shoot, against the D1 rate
