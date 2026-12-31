@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 
 SDV = "https://github.com/sportsdataverse/sportsdataverse-data/releases/download"
+HEIGHTS = {}   # team id -> rotation and frontcourt height (inches), filled each run
 ESPN = "https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball"
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36"}
 OUT = "data"
@@ -49,6 +50,28 @@ def load_boxes():
 
 D1_INFO = {}
 NEUTRAL = set()   # game ids played on a neutral floor
+
+
+def team_heights(P):
+    """Minutes-weighted height of each team's rotation (top 9 by minutes) and of its three tallest regulars, from
+    the sportsdataverse roster file. Shown on cards, and used for the size warning; not part of any rating."""
+    r = pd.read_parquet(io.BytesIO(get(f"{SDV}/espn_mens_college_basketball_rosters/rosters_{SEASON}.parquet", raw=True)))
+    def inch(h):
+        m = re.match(r"(\d+)' (\d+)", str(h))
+        return int(m.group(1)) * 12 + int(m.group(2)) if m else np.nan
+    r = r.assign(inch=r.height.map(inch), athlete_id=r.athlete_id.astype(str))[["athlete_id", "inch"]].dropna().drop_duplicates("athlete_id")
+    p = P.assign(athlete_id=P.athlete_id.astype(str), team_id=P.team_id.astype(str), mins=pd.to_numeric(P.minutes, errors="coerce").fillna(0))
+    m = p.groupby(["team_id", "athlete_id"])["mins"].sum().reset_index().merge(r, on="athlete_id", how="left")
+    out = {}
+    for tid, d in m.groupby("team_id"):
+        d = d.sort_values("mins", ascending=False).head(9).dropna(subset=["inch"])
+        d = d[d["mins"] > 0]
+        if len(d) < 5:
+            continue
+        front = d.nlargest(3, "inch")
+        out[tid] = dict(hgt=round(float((d.inch * d["mins"]).sum() / d["mins"].sum()), 1),
+                        hfront=round(float((front.inch * front["mins"]).sum() / front["mins"].sum()), 1))
+    return out
 
 
 def load_d1():
@@ -1119,6 +1142,10 @@ def main():
     try:
         t, P = load_boxes()
         try:
+            HEIGHTS.update(team_heights(P))
+        except Exception as e:
+            status["heights"] = f"failed: {e}"
+        try:
             d1 = load_d1()
         except Exception as e:
             status["D1 list"] = f"failed, non-D1 games kept: {e}"
@@ -1235,7 +1262,8 @@ def main():
                               exp3=f(r.get("exp3"), 3), opp_exp3=f(r.get("opp_exp3"), 3),
                               p3=f(r.get("p3"), 3), p3a=f(r.get("p3a"), 3), porb=f(r.get("porb"), 3), threes_pg=f(r.get("3pg"), 1),
                               species=c.get("sp", "Blob"), critter=c or None, apex=apx.get(tid),
-                              srank=None if tid not in srank.index else int(srank[tid]), sof=int(len(srank)))
+                              srank=None if tid not in srank.index else int(srank[tid]), sof=int(len(srank)),
+                              hgt=(HEIGHTS.get(str(tid)) or {}).get("hgt"), hfront=(HEIGHTS.get(str(tid)) or {}).get("hfront"))
         for tid, info in D1_INFO.items():
             if tid not in teams:
                 teams[tid] = dict(name=info["name"], short=info["short"], color=hexcolor(info["color"]), conf=info["conf"], games=0, record="0-0",

@@ -441,6 +441,8 @@ function pillarRows(t){
 function injList(t){
   return (t.injuries || []).map(i => `<div class="lc">🩹 ${i.player}${i.ppg != null ? ` (${i.ppg} ppg${i.rank ? `, #${i.rank}` : ""})` : ""}: ${i.status}${i.injury ? ", " + i.injury : ""}${i.carried ? ", from the last run (source page failed)" : i.fresh && (i.status === "Out" || i.status === "Doubtful") ? ", new absence" : i.long ? ", long-term" : i.missed ? ", already missing games" : ""}</div>`).join("") || `<div class="lc">No injuries listed.</div>`;
 }
+const ftIn = x => x == null ? "–" : `${Math.floor(x / 12)}'${(x % 12).toFixed(1)}"`;
+const hPct = x => { const all = Object.values(TM).map(t => t.hgt).filter(Boolean); return all.length ? Math.round(100 * all.filter(v => v < x).length / all.length) : null; };
 function battleLine(c){
   if(!c || c.dom == null) return "";
   const nm = {"turnovers": "Turnovers", "points off turnovers": "Pts off TO", "rebounds": "Boards", "second half": "2nd half"};
@@ -454,7 +456,7 @@ function teamCard(id, flip, withNext){
   const hu = c && c.hunt, nb = NOBET[id];
   return `<div class="tc-head"><div class="big">${svg}${XO(id)}</div><div><div class="tc-name">${t.name}</div>
       <div class="lc">${t.srank ? `<span class="rk">#${t.srank} of ${t.sof}</span> strength · ` : ""}${c ? c.sp : "Blob"} · ${t.record}${c && c.brank ? ` · battles #${c.brank}` : ""}</div>${c && c.size ? `<div class="lc">Size ${c.size} of 5${c.size_why ? `: ${c.size_why}` : ""}</div>` : ""}
-      ${battleLine(c)}${c && c.held ? `<div class="lc">Note: ${c.held}</div>` : ""}
+      ${t.hgt ? `<div class="lc">Height: rotation ${ftIn(t.hgt)} (${hPct(t.hgt)}th pct) · biggest regulars ${ftIn(t.hfront)}</div>` : ""}${battleLine(c)}${c && c.held ? `<div class="lc">Note: ${c.held}</div>` : ""}
       ${hu && hu.weak_n ? `<div class="lc">Hunting: ${hu.hunted} of ${hu.weak_n} weak teams beaten by 15+${hu.net ? ` · <b style="color:var(--bad)">played down: ${hu.downs.slice(-hu.net).join(", ")}</b>` : ""}</div>` : ""}
       <div class="lc">${t.stage === "scored" ? "5+ games" : t.stage === "early" ? "Early: 2 to 4 games" : "Too early to rate"}</div>${dots(t)}${withNext ? nextBtn(id) : ""}
       <div class="nbrow"><button class="nbbtn${nb ? " on" : ""}" data-nobet="${id}">${nb ? "✕ No bet (tap to clear)" : "Mark no bet"}</button>${nb ? `<input class="nbnote" data-nbnote="${id}" value="${(nb.note || "").replace(/"/g, "&quot;")}" placeholder="Why? (optional)" maxlength="80">` : ""}</div></div></div>
@@ -563,6 +565,13 @@ function analyze(g){
   keyOut(g.dog).forEach(i => r.flags.push(["bet", `Wounded prey: ${short(g.dog)} without ${i.player} (${i.ppg} ppg${i.status === "Doubtful" ? ", doubtful" : ""})`]));
   keyOut(g.fav).forEach(i => r.flags.push(["bad", `Favorite wounded: ${i.player} ${i.status.toLowerCase()} (${i.ppg} ppg)`]));
   [g.fav, g.dog].forEach(t => ((TM[t] || {}).injuries || []).filter(i => i.top2 && i.status === "Questionable" && !i.long).forEach(i => r.flags.push(["info", `${short(t)}: ${i.player} (${i.ppg} ppg) questionable`])));
+  if(F && D && F.hgt && D.hgt){
+    // watch-out only, not a tested edge: one side clearly smaller (about the most lopsided 10% of matchups)
+    const [S, B] = F.hgt <= D.hgt ? [g.fav, g.dog] : [g.dog, g.fav], s = TM[S], b = TM[B];
+    const gr = b.hgt - s.hgt, gf = (b.hfront || 0) - (s.hfront || 0);
+    const bigs = gf >= 0.5 ? `, biggest regulars ${gf.toFixed(1)}" shorter` : gf <= -0.5 ? `, though its biggest regulars are ${(-gf).toFixed(1)}" taller` : "";
+    if(gr >= 2 || gf >= 3) r.flags.push(["warn", `Size gap: ${short(S)} is smaller than ${short(B)}: rotation ${gr.toFixed(1)}" shorter${bigs}. Watch the glass and the press. A watch-out, not a tested edge`]);
+  }
   if(r.level === "scored"){
     if(D.pillars.Glass - F.pillars.Glass >= 1) r.flags.push(["warn", "Dog wins the glass"]);
     if(F.efg_z != null && D.efg_z != null && F.efg_z - D.efg_z >= 1 && r.tier <= 1) r.flags.push(["warn", "Edge is mostly shooting"]);
@@ -581,7 +590,7 @@ function bars(g){
     return `<span class="gap" style="color:${col};font-weight:${Math.abs(d) >= 0.5 ? 700 : 400}">${d >= 0 ? "+" : "−"}${Math.abs(d).toFixed(1)}</span>`; };
   return `<div class="pill"><span></span><span style="color:var(--fav)">${F.short}</span><span style="color:var(--dog)">${D.short}</span><span class="gap">gap</span></div>` +
     PIL.map(p => `<div class="pill"><span>${p}${streaky(F, p) || streaky(D, p) ? " ~" : ""}</span><span class="${streaky(F, p) ? "streaky" : ""}">${b(F.pillars[p], "var(--fav)")}</span><span class="${streaky(D, p) ? "streaky" : ""}">${b(D.pillars[p], "var(--dog)")}</span>${gap(p)}</div>`).join("") +
-    `<div class="lc">Records ${F.record} vs ${D.record} · ORBTV/100 ${F.orbtv} vs ${D.orbtv} · A/TO ${F.ato} vs ${D.ato}</div>`;
+    `<div class="lc">Records ${F.record} vs ${D.record} · ORBTV/100 ${F.orbtv} vs ${D.orbtv} · A/TO ${F.ato} vs ${D.ato}${F.hgt && D.hgt ? ` · Height ${ftIn(F.hgt)} vs ${ftIn(D.hgt)} (bigs ${ftIn(F.hfront)} vs ${ftIn(D.hfront)})` : ""}</div>`;
 }
 /* ---------- pick log (Google Sheet) ---------- */
 const LOG = {url: "", rows: [], loaded: false, error: ""}, SEL = {};
@@ -731,7 +740,7 @@ const GAME_FIELDS = [
   ["tedge", "Trait edges (fav above, dog below)", [["Any"], ["2 or more", g => traitEdges(g) >= 2], ["3 or more", g => traitEdges(g) >= 3], ["4 or more", g => traitEdges(g) >= 4], ["5 or more", g => traitEdges(g) >= 5], ["All 6", g => traitEdges(g) >= 6], ["None", g => traitEdges(g) === 0]]],
   ["nobet", "No-bet teams", [["Any"], ["Skip games with one", g => !NOBET[g.home] && !NOBET[g.away]], ["Only games with one", g => !!(NOBET[g.home] || NOBET[g.away])]]],
   ["site", "Site", [["Any"], ["Skip neutral", g => !g.neutral], ["Neutral only", g => g.neutral], ["Favorite at home", g => g.fav && !g.neutral && g.fav === g.home], ["Favorite on the road", g => g.fav && !g.neutral && g.fav === g.away]]],
-  ["flag", "Flag", [["Any"], ["Wounded prey", g => hasFlag(g, "Wounded prey")], ["Favorite wounded", g => hasFlag(g, "Favorite wounded")], ["Steadier dog", g => hasFlag(g, "Steadier dog")], ["Cold dog", g => hasFlag(g, "Cold dog")], ["Pressure mismatch", g => hasFlag(g, "Pressure mismatch")], ["Road pillar mismatch", g => hasFlag(g, "Road pillar mismatch")], ["System flip", g => hasFlag(g, "System flip")],
+  ["flag", "Flag", [["Any"], ["Wounded prey", g => hasFlag(g, "Wounded prey")], ["Favorite wounded", g => hasFlag(g, "Favorite wounded")], ["Steadier dog", g => hasFlag(g, "Steadier dog")], ["Cold dog", g => hasFlag(g, "Cold dog")], ["Size gap", g => hasFlag(g, "Size gap")], ["Pressure mismatch", g => hasFlag(g, "Pressure mismatch")], ["Road pillar mismatch", g => hasFlag(g, "Road pillar mismatch")], ["System flip", g => hasFlag(g, "System flip")],
                     ["Dog wins the glass", g => hasFlag(g, "Dog wins the glass")], ["Edge is mostly shooting", g => hasFlag(g, "Edge is mostly shooting")]]],
 ];
 const store = {get: (k, d) => { try{ return JSON.parse(localStorage.getItem(k)) ?? d; }catch(e){ return d; } }, set: (k, v) => { try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }};
